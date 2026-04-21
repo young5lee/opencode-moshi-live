@@ -57,6 +57,8 @@ type SessionState = {
   lastStepFinishAt?: number
   lastRetryAt?: number
   lastRetryMessage?: string
+  lastPermissionReplyAt?: number
+  lastPermissionReply?: string
   lastTextReply?: string
   lastTextReplyAt?: number
   awaitingUserInput?: boolean
@@ -130,10 +132,63 @@ function formatPermissionMessage(properties: any): string {
   const patterns = Array.isArray(properties?.patterns)
     ? properties.patterns.map((pattern: unknown) => truncate(String(pattern), 80)).filter(Boolean)
     : []
-  const details = patterns.length
-    ? patterns.join(", ")
-    : truncate(stableStringify(properties?.metadata || {}), 180)
-  return truncate(`${permission}${details ? `: ${details}` : ""}`, 240)
+
+  const metadata = properties?.metadata || {}
+  const metadataCommand = truncate(
+    typeof metadata.command === "string"
+      ? metadata.command
+      : typeof metadata.message === "string"
+        ? metadata.message
+        : typeof metadata.path === "string"
+          ? metadata.path
+          : "",
+    160,
+  )
+  const details = patterns.length ? patterns.join(", ") : metadataCommand || truncate(stableStringify(metadata), 180)
+
+  switch (permission) {
+    case "read":
+      return truncate(`Read access requested${details ? `: ${details}` : ""}`, 240)
+    case "edit":
+      return truncate(`Edit access requested${details ? `: ${details}` : ""}`, 240)
+    case "bash":
+      return truncate(`Command approval requested${details ? `: ${details}` : ""}`, 240)
+    case "external_directory":
+      return truncate(`External directory access requested${details ? `: ${details}` : ""}`, 240)
+    default:
+      return truncate(`${permission}${details ? `: ${details}` : ""}`, 240)
+  }
+}
+
+function normalizePermissionEvent(event: any): {
+  sessionID: string
+  permissionType: string
+  patterns: string[]
+  metadata: Record<string, unknown>
+} | null {
+  const properties = event?.properties
+  if (!properties?.sessionID) return null
+
+  const permissionType =
+    typeof properties.permission === "string"
+      ? properties.permission
+      : typeof properties.type === "string"
+        ? properties.type
+        : "permission"
+
+  const rawPatterns = properties.patterns ?? properties.pattern
+  const patterns = Array.isArray(rawPatterns)
+    ? rawPatterns.map((pattern: unknown) => String(pattern))
+    : rawPatterns
+      ? [String(rawPatterns)]
+      : []
+
+  return {
+    sessionID: String(properties.sessionID),
+    permissionType,
+    patterns,
+    metadata: properties.metadata && typeof properties.metadata === "object" ? properties.metadata : {},
+  }
 }
 
 function inferAssistantQuestion(text: string): boolean {
@@ -302,6 +357,49 @@ export const MoshiLive: Plugin = async ({ client, directory }) => {
 
   return {
     event: async ({ event }) => {
+      const rawEvent = event as any
+
+      if (rawEvent.type === "permission.asked" || rawEvent.type === "permission.updated") {
+        const normalized = normalizePermissionEvent(rawEvent)
+        if (!normalized) return
+
+        const permissionKey = stableStringify({
+          permission: normalized.permissionType,
+          patterns: normalized.patterns,
+          metadata: normalized.metadata,
+        })
+
+        markWaiting(normalized.sessionID, "permission")
+        if (seenRecently(normalized.sessionID, `permission:${permissionKey}`, PERMISSION_TTL_MS)) return
+
+        await send({
+          sessionId: normalized.sessionID,
+          eventType: "notification",
+          category: "approval_required",
+          title: "Permission Required",
+          message: formatPermissionMessage({
+            permission: normalized.permissionType,
+            patterns: normalized.patterns,
+            metadata: normalized.metadata,
+          }),
+        })
+        return
+      }
+
+      if (rawEvent.type === "permission.replied") {
+        const sessionID = typeof rawEvent.properties?.sessionID === "string" ? rawEvent.properties.sessionID : undefined
+        if (!sessionID) return
+        clearWaiting(sessionID)
+        remember(sessionID, {
+          lastPermissionReplyAt: Date.now(),
+          lastPermissionReply: truncate(
+            rawEvent.properties?.reply || rawEvent.properties?.response || rawEvent.properties?.status || "replied",
+            80,
+          ),
+        })
+        return
+      }
+
       switch (event.type) {
         case "session.idle": {
           const sessionID = event.properties.sessionID
@@ -311,6 +409,7 @@ export const MoshiLive: Plugin = async ({ client, directory }) => {
           if (state.awaitingPermission || state.waitReason === "permission") return
           if (state.awaitingUserInput && state.waitReason) return
           if (state.lastRetryAt && now - state.lastRetryAt < 15_000) return
+          if (state.lastPermissionReplyAt && now - state.lastPermissionReplyAt < 3_000) return
           if (!(state.hadToolActivity || state.hadReasoningActivity || state.lastTextReply)) return
           if (state.lastCompletionAt && now - state.lastCompletionAt < COMPLETION_TTL_MS) return
 
@@ -361,35 +460,6 @@ export const MoshiLive: Plugin = async ({ client, directory }) => {
               message: truncate(status.message || "The agent is retrying"),
             })
           }
-          return
-        }
-
-        case "permission.updated": {
-          const sessionID = event.properties.sessionID
-          const patterns = Array.isArray(event.properties.pattern)
-            ? event.properties.pattern
-            : event.properties.pattern
-              ? [event.properties.pattern]
-              : []
-          const permissionKey = stableStringify({
-            permission: event.properties.type,
-            patterns,
-          })
-
-          markWaiting(sessionID, "permission")
-          if (seenRecently(sessionID, `permission:${permissionKey}`, PERMISSION_TTL_MS)) return
-
-          await send({
-            sessionId: sessionID,
-            eventType: "notification",
-            category: "approval_required",
-            title: "Permission Required",
-            message: formatPermissionMessage({
-              permission: event.properties.type,
-              patterns,
-              metadata: event.properties.metadata,
-            }),
-          })
           return
         }
 

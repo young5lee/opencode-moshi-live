@@ -1,6 +1,6 @@
 {
   "name": "opencode-moshi-live",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "OpenCode plugin for Moshi Live Activity and notifications",
   "type": "module",
   "license": "MIT",

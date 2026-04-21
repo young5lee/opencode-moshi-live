@@ -10,6 +10,7 @@ Requires Bun at runtime. The plugin source and CLI helper both use Bun APIs.
 
 - Tracks tool start and finish events
 - Sends permission and question prompts as approval-needed updates
+- Supports both legacy and newer OpenCode permission event variants
 - Distinguishes task completion from reply-needed states
 - Sends reasoning, step, and subtask progress as low-noise info updates
 - Skips child sessions to reduce notification spam
@@ -82,6 +83,8 @@ The plugin currently emits these user-facing event types:
 ## Behavior Notes
 
 - `session.idle` is not treated as completion if OpenCode is waiting for permission or a user reply.
+- Permission prompts are mapped from OpenCode permission events and sent as `approval_required` notifications.
+- The plugin handles both legacy `permission.updated` events and newer `permission.asked` / `permission.replied` flows.
 - Assistant messages like `Should I ...?` and `May I ...?` are treated as reply-needed states.
 - Repeated permission, question, reasoning, and subtask events are deduplicated with short TTL windows.
 - Child sessions are ignored to avoid duplicate progress noise.

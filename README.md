@@ -70,12 +70,43 @@ The plugin currently emits these user-facing event types:
 - `Retrying`
 - `Session Error`
 
+## Example Notifications
+
+- `Running Bash: prints current directory`
+- `Finished Bash: /Users/young/Developer/my-project`
+- `Permission Required: read ~/.ssh/config`
+- `Waiting for Reply: Should I read ~/.ssh/config?`
+- `Step Complete: analyzed current workspace and prepared next action`
+- `Task Complete: Reply ready`
+
 ## Behavior Notes
 
 - `session.idle` is not treated as completion if OpenCode is waiting for permission or a user reply.
 - Assistant messages like `Should I ...?` and `May I ...?` are treated as reply-needed states.
 - Repeated permission, question, reasoning, and subtask events are deduplicated with short TTL windows.
 - Child sessions are ignored to avoid duplicate progress noise.
+
+## Known Limitations
+
+- Reply-needed detection for assistant text is pattern-based, so it may not perfectly classify every prompt style.
+- The plugin intentionally sends only short summaries, so very detailed progress context is not preserved in notifications.
+- Sensitive environments should review the metadata examples in `SECURITY.md` before use.
+
+## Development
+
+Local verification:
+
+```bash
+bun install
+bun run typecheck
+npm pack --dry-run
+```
+
+OpenCode can load the published package globally with:
+
+```bash
+opencode plugin opencode-moshi-live --global
+```
 
 ## Uninstall
 
